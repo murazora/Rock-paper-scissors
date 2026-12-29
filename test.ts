@@ -1,1 +1,10 @@
-// 在此处测试；当此软件包作为插件使用时，将不会编译此软件包。
+// 行是自己的选择，列是对方的选择，顺序均为石头、剪刀、布。
+control.assert(判定结果(1, 1) == 0)
+control.assert(判定结果(1, 2) == 1)
+control.assert(判定结果(1, 3) == 2)
+control.assert(判定结果(2, 1) == 2)
+control.assert(判定结果(2, 2) == 0)
+control.assert(判定结果(2, 3) == 1)
+control.assert(判定结果(3, 1) == 1)
+control.assert(判定结果(3, 2) == 2)
+control.assert(判定结果(3, 3) == 0)
