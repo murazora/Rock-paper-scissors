@@ -135,7 +135,7 @@ test("a retry recovers a lost hand without changing the result", () => {
     assert.deepEqual(a.results, ["win"])
 })
 
-test("a peer reboot clears old hands and restarts the round count", () => {
+test("a peer reboot clears old hands and starts a fresh round", () => {
     const [a, b] = pair()
     a.press(1)
     b.press(2)
@@ -181,4 +181,136 @@ test("a retry after both hands were lost finishes the round once on both boards"
     assert.deepEqual(b.results, ["win"])
     assert.deepEqual(a.sent, [])
     assert.deepEqual(b.sent, [])
+})
+
+test("a lost start cannot turn a cached hand into a result after reconnecting", () => {
+    for (let mine = 1; mine <= 3; mine++) {
+        for (let old = 1; old <= 3; old++) {
+            for (let fresh = 1; fresh <= 3; fresh++) {
+                const a = board()
+                const b = board()
+                b.receive("string", "ANewMicrobit")
+                b.sent.shift() // drop the initial start reply
+                b.press(old)
+                b.deliverTo(a)
+                a.press(mine)
+                a.press(mine % 3 + 1) // retry without changing the locked hand
+                a.deliverTo(b)
+                b.deliverTo(a)
+                a.deliverTo(b)
+                assert.deepEqual([a.results, b.results], [[], []])
+                b.press(fresh)
+                b.deliverTo(a)
+                assert.deepEqual(a.results, [outcomes[mine - 1][fresh - 1]])
+                assert.deepEqual(b.results, [outcomes[fresh - 1][mine - 1]])
+            }
+        }
+    }
+})
+
+test("repeated handshakes neither unlock the fresh hand nor restart the countdown", () => {
+    const a = board()
+    const b = board()
+    b.receive("string", "ANewMicrobit")
+    const oldStart = b.sent.shift()
+    b.press(2)
+    const oldHand = b.sent[0]
+    b.deliverTo(a)
+    a.press(1)
+    a.press(3)
+    const request = a.sent[0]
+    a.receive(...oldStart)
+    a.receive(...oldHand)
+    assert.deepEqual(a.countdown, [])
+    a.deliverTo(b)
+    const reply = b.sent.shift() // lose the first recovery reply too
+    a.receive(...oldHand)
+    b.press(3)
+    b.deliverTo(a) // current hand arrives before the new reply
+    a.press(2)
+    a.deliverTo(b)
+    b.deliverTo(a)
+    a.receive(...reply)
+    a.receive(...oldHand)
+    a.deliverTo(b)
+    assert.deepEqual([a.results, b.results], [["loss"], ["win"]])
+    for (let i = 0; i < 3; i++) {
+        a.press(2)
+        b.receive(...request)
+        a.receive(...reply)
+        a.deliverTo(b)
+        b.press(3)
+        b.deliverTo(a)
+        assert.equal(a.results[i + 1], "win")
+        assert.equal(b.results[i + 1], "loss")
+    }
+    assert.deepEqual(a.countdown, [3, 2, 1])
+    assert.deepEqual(b.countdown, [3, 2, 1, 3, 2, 1])
+    assert.equal(a.results.length, 4)
+    assert.equal(b.results.length, 4)
+})
+
+test("delayed hands and retry requests from before a reboot stay in the old round", () => {
+    const [a, b] = pair()
+    a.press(2)
+    b.press(1)
+    const fromA = a.sent.shift()
+    const fromB = b.sent.shift()
+    const rebooted = board()
+    a.receive("string", "ANewMicrobit")
+    rebooted.receive(...fromA)
+    a.deliverTo(rebooted)
+    rebooted.deliverTo(a)
+    a.deliverTo(rebooted) // finish the handshake before replaying old packets
+    a.receive(...fromB)
+    rebooted.receive(...fromA)
+    a.receive("value", "retry", 0)
+    assert.deepEqual(a.sent, [])
+    rebooted.press(3)
+    rebooted.deliverTo(a)
+    assert.deepEqual([a.results, rebooted.results], [[], []])
+    a.press(1)
+    a.deliverTo(rebooted)
+    assert.deepEqual([a.results, rebooted.results], [["loss"], ["win"]])
+})
+
+test("a duplicate boot announcement cannot interrupt an active game", () => {
+    const [a, b] = pair()
+    a.press(1)
+    a.receive("string", "ANewMicrobit")
+    a.deliverTo(b)
+    b.press(2)
+    b.deliverTo(a)
+    assert.deepEqual([a.results, b.results], [["win"], ["loss"]])
+    assert.deepEqual([a.countdown, b.countdown], [[3, 2, 1], [3, 2, 1]])
+})
+
+test("both boards can retry a missing startup at the same time", () => {
+    const a = board()
+    const b = board()
+    a.press(1)
+    b.press(3)
+    a.press(2)
+    b.press(2)
+    a.deliverTo(b)
+    b.deliverTo(a)
+    a.deliverTo(b)
+    b.deliverTo(a)
+    assert.deepEqual([a.results, b.results], [["loss"], ["win"]])
+    assert.deepEqual([a.countdown, b.countdown], [[3, 2, 1], [3, 2, 1]])
+})
+
+test("a lost reboot confirmation can be retried with the same hand", () => {
+    const [a] = pair()
+    const rebooted = board()
+    a.receive("string", "ANewMicrobit")
+    a.deliverTo(rebooted)
+    rebooted.sent.length = 0 // lost confirmation
+    rebooted.press(2)
+    rebooted.deliverTo(a)
+    rebooted.press(3)
+    rebooted.deliverTo(a)
+    a.press(1)
+    a.deliverTo(rebooted)
+    assert.deepEqual([a.results, rebooted.results], [["win"], ["loss"]])
 })

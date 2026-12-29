@@ -34,6 +34,16 @@ function 开始对局 () {
         }
     }
 }
+// 换局时只保留等待方预先选好的手势，旧局的消息不能参与结算。
+function 切换局号 (新局号: number) {
+    if (已开始) {
+        自己数据 = 0
+    }
+    已开始 = false
+    局号 = 新局号
+    对方数据 = 0
+    上次发送 = 0
+}
 function 出拳 (手势: number) {
     if (自己数据 == 0) {
         自己数据 = 手势
@@ -43,10 +53,16 @@ function 出拳 (手势: number) {
         }
     } else if (已开始) {
         // 本局只锁定第一次选择。再次按键重发原手势并请求对方重发。
+        if (上次发送 == 0 && 局号 > 0) {
+            radio.sendValue("join", 局号)
+        }
         radio.sendNumber(局号 * 10 + 自己数据)
         radio.sendValue("retry", 局号)
     } else if (!(倒计时中)) {
-        radio.sendString("ANewMicrobit")
+        if (局号 == 0) {
+            切换局号(1)
+        }
+        radio.sendValue("join", 局号)
     }
 }
 input.onButtonPressed(Button.AB, function () {
@@ -55,15 +71,15 @@ input.onButtonPressed(Button.AB, function () {
 radio.onReceivedString(function (receivedString) {
     if (receivedString == "ANewMicrobit") {
         if (已开始) {
-            已开始 = false
-            局号 = 0
-            自己数据 = 0
-            对方数据 = 0
-            上次发送 = 0
+            // 等待对方确认新局号，重复的开机广播不会重置正在玩的两块板。
+            radio.sendValue("offer", 局号 + 1)
+        } else if (局号 == 0) {
+            radio.sendString("start")
+            开始对局()
+        } else {
+            radio.sendValue("join", 局号)
         }
-        radio.sendString("start")
-        开始对局()
-    } else if (receivedString == "start") {
+    } else if (receivedString == "start" && 局号 == 0) {
         开始对局()
     }
 })
@@ -71,10 +87,30 @@ input.onButtonPressed(Button.B, function () {
     出拳(2)
 })
 radio.onReceivedValue(function (name, value) {
-    if (name == "retry" && 已开始) {
+    if (name == "join" && value > 0 && value % 1 == 0) {
+        if (value == 局号 + 1) {
+            切换局号(value)
+        }
+        if (value == 局号 && 上次发送 == 0) {
+            // 重复请求只补发回复，不能再清除本局手势。
+            radio.sendValue("start", 局号)
+            if (已开始 && 自己数据 != 0) {
+                radio.sendNumber(局号 * 10 + 自己数据)
+            }
+            开始对局()
+        } else if (value <= 局号) {
+            radio.sendValue("offer", 局号 + 1)
+        }
+    } else if (name == "offer" && !(已开始) && !(倒计时中) && value >= 局号 && value > 0 && value % 1 == 0) {
+        切换局号(value)
+        radio.sendValue("join", 局号)
+        开始对局()
+    } else if (name == "start" && value == 局号 && 局号 > 0) {
+        开始对局()
+    } else if (name == "retry" && 已开始) {
         if (value == 局号 && 自己数据 != 0) {
             radio.sendNumber(局号 * 10 + 自己数据)
-        } else if (局号 > 0 && value == 局号 - 1) {
+        } else if (上次发送 != 0 && value == 局号 - 1) {
             radio.sendNumber(上次发送)
         }
     }
